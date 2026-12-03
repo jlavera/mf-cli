@@ -391,7 +391,7 @@ mf flower logs        # Follow Flower dashboard logs
 
 ## Running Project Tasks
 
-`mf run <service> <task> [args...]` runs a task inside the service's container (via `docker-compose exec`). It works for `nodejs` and `java` services.
+`mf run <service> <task> [args...]` runs a task inside the service's container (via `docker-compose exec`). It works for `nodejs`, `java` and `dotnet` services.
 
 ### Node.js (package.json scripts)
 
@@ -414,14 +414,34 @@ mf run billing spring-boot:run            # plugin goal
 mf run billing flyway:migrate
 ```
 
-Tab completion lists `nodejs`/`java` services, then the tasks for the chosen service:
+### .NET (dotnet CLI)
+
+Tasks are `dotnet` CLI commands, plus the commands of local tools declared in `.config/dotnet-tools.json` (for example `dotnet-ef` gives `ef`). Arguments are forwarded as-is, so pass a solution or project the way `dotnet` expects it.
+
+```bash
+mf run bridge restore                      # dotnet restore
+mf run bridge build Bridge.slnx            # dotnet build Bridge.slnx
+mf run bridge test                         # dotnet test
+mf run bridge format --verify-no-changes   # dotnet format --verify-no-changes
+mf run bridge watch run --project src/Api  # dotnet watch run --project src/Api
+mf run bridge ef database update           # local tool: dotnet ef database update
+```
+
+Tasks run inside the container, so it needs the .NET SDK (`mcr.microsoft.com/dotnet/sdk`). The usual production Dockerfile ends on the runtime-only `aspnet` image; `mf init` warns when a .NET service runs on `aspnet`, `runtime` or `runtime-deps`.
+
+Tab completion lists `nodejs`/`java`/`dotnet` services, then the tasks for the chosen service:
 
 - **Node.js** — scripts from `package.json`, plus `install`
 - **Java** — lifecycle phases (`clean`, `validate`, `compile`, `test`, `package`, `verify`, `install`, `deploy`) plus goals of well-known plugins declared in `pom.xml` (Spring Boot, Quarkus, Jetty, Flyway, Liquibase, exec, Spotless, Checkstyle, Jib, Micronaut). After the first task, completion keeps offering the remaining ones.
+- **.NET** — `build`, `clean`, `format`, `pack`, `publish`, `restore`, `run`, `test`, `tool`, `watch`, plus local tools from `.config/dotnet-tools.json`
 
 ### Ambiguous project types
 
-`mf init` runs every detector (command, image, Dockerfile `FROM` lines, `package.json`/`pom.xml`). If more than one technology matches, it leaves `type` empty and prints a warning — set `type: nodejs` or `type: java` (etc.) in `mf.yaml` yourself.
+`mf init` runs every detector (command, image, Dockerfile `FROM` lines, `package.json`/`pom.xml`/`*.csproj`/`*.sln`). If more than one technology matches, it leaves `type` empty and prints a warning — set `type: nodejs`, `type: java` or `type: dotnet` (etc.) in `mf.yaml` yourself.
+
+### Unknown types
+
+Every command that reads `mf.yaml` prints a warning for a service whose `type` mf doesn't know (usually a typo), listing the valid types. The command still runs. An empty `type` is not reported.
 
 ---
 

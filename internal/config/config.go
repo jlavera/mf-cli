@@ -23,17 +23,17 @@ type Config struct {
 // Service represents a single service detected from docker-compose.
 type Service struct {
 	Name           string `yaml:"name"`
-	Type           string `yaml:"type"`                      // python, nodejs, java, postgres, mysql, mongo, redis, celery_worker, celery_beat, flower, proxy, mail, storage, …
+	Type           string `yaml:"type"`                      // python, nodejs, java, dotnet, postgres, mysql, mongo, redis, celery_worker, celery_beat, flower, proxy, mail, storage, …
 	Hostname       string `yaml:"hostname,omitempty"`         // DNS hostname override; "false" to opt out
 	DBName         string `yaml:"db_name,omitempty"`
 	DBUser         string `yaml:"db_user,omitempty"`
 	Path           string `yaml:"path,omitempty"`             // local project directory (e.g. ./frontend)
-	PackageManager string `yaml:"package_manager,omitempty"` // npm, yarn, pnpm (nodejs); mvn, ./mvnw (java)
+	PackageManager string `yaml:"package_manager,omitempty"` // npm, yarn, pnpm (nodejs); mvn, ./mvnw (java); dotnet (dotnet)
 }
 
 // taskTypes are service types whose tasks can be run with `mf run`.
 var taskTypes = map[string]bool{
-	"nodejs": true, "java": true,
+	"nodejs": true, "java": true, "dotnet": true,
 }
 
 // IsTaskType reports whether services of type t support `mf run`.
@@ -44,15 +44,18 @@ func IsTaskType(t string) bool {
 // DefaultPackageManager returns the package manager / build tool used for a
 // service type when none is configured.
 func DefaultPackageManager(serviceType string) string {
-	if serviceType == "java" {
+	switch serviceType {
+	case "java":
 		return "mvn"
+	case "dotnet":
+		return "dotnet"
 	}
 	return "npm"
 }
 
 // appTypes are technology types that represent application services.
 var appTypes = map[string]bool{
-	"python": true, "nodejs": true, "ruby": true, "java": true, "go": true,
+	"python": true, "nodejs": true, "ruby": true, "java": true, "go": true, "dotnet": true,
 }
 
 // dbTypes are types that represent database services.
@@ -124,7 +127,7 @@ func (c *Config) NodeJSProjects() []Service {
 }
 
 // TaskProjects returns all services whose tasks can be run with `mf run`
-// (nodejs package.json scripts, java Maven phases/goals).
+// (nodejs package.json scripts, java Maven phases/goals, dotnet CLI commands).
 func (c *Config) TaskProjects() []Service {
 	var projs []Service
 	for _, s := range c.Services {
@@ -243,7 +246,7 @@ const header = `# mf - docker-compose project manager
 # Stack Commands:
 #   mf celery start|stop|restart|logs   Manage Celery workers
 #   mf flower logs                      Follow Flower logs
-#   mf run <service> <task> [args...]     Run a package.json script (nodejs) or Maven phase/goal (java)
+#   mf run <service> <task> [args...]     Run a package.json script (nodejs), Maven phase/goal (java) or dotnet command (dotnet)
 #   mf e2e install|run|ui|headed|debug|report
 #
 # Global Flags:

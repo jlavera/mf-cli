@@ -46,6 +46,7 @@ type DetectedService struct {
 	BuildCtx    string // build context path if applicable
 	Ports       []string
 	Candidates  []string // set (with ServiceType empty) when several types matched
+	FinalImage  string   // image the running container uses: last Dockerfile stage, or the compose image
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +118,7 @@ type TechMatcher struct {
 	ServiceType   string
 	Executables   []string // executable names in command/entrypoint (versions stripped)
 	ImageKeywords []string // tokens in the image name or Dockerfile FROM images
-	Manifests     []string // files at the root of the build context
+	Manifests     []string // files (or glob patterns) at the root of the build context
 }
 
 // TechMatchers is the registry of technology detectors. Add new entries here.
@@ -143,6 +144,12 @@ var TechMatchers = []TechMatcher{
 		Executables:   []string{"java", "mvn", "mvnw", "gradle", "gradlew"},
 		ImageKeywords: []string{"java", "maven", "openjdk", "jdk", "jre", "temurin", "corretto", "amazoncorretto", "zulu", "semeru", "sapmachine"},
 		Manifests:     []string{"pom.xml"},
+	},
+	{
+		ServiceType:   "dotnet",
+		Executables:   []string{"dotnet"},
+		ImageKeywords: []string{"dotnet", "aspnet"},
+		Manifests:     []string{"*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx", "global.json"},
 	},
 	{
 		ServiceType:   "go",
@@ -263,6 +270,10 @@ func ClassifyServices(cf *ComposeFile, baseDir string) []DetectedService {
 			dfPath = filepath.Join(ctxDir, extractDockerfilePath(svc.Build))
 		}
 		setTech(&ds, detectTech(cmdStr, imageName, dfPath, ctxDir))
+		ds.FinalImage = imageName
+		if img := dockerfileFinalImage(dfPath); img != "" {
+			ds.FinalImage = img
+		}
 		results = append(results, ds)
 	}
 
@@ -389,12 +400,33 @@ func (m TechMatcher) matchesManifests(ctxDir string) bool {
 	if ctxDir == "" {
 		return false
 	}
-	for _, name := range m.Manifests {
-		if _, err := os.Stat(filepath.Join(ctxDir, name)); err == nil {
+	for _, pattern := range m.Manifests {
+		if matches, _ := filepath.Glob(filepath.Join(ctxDir, pattern)); len(matches) > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// commandServiceTypes are service types assigned from commands or service
+// names rather than from a matcher registry.
+var commandServiceTypes = []string{"celery_worker", "celery_beat", "flower"}
+
+// KnownServiceTypes returns every service type mf can assign (from
+// DefaultMatchers, TechMatchers and command detection), sorted. A type added
+// to a registry becomes known automatically.
+func KnownServiceTypes() []string {
+	known := map[string]bool{}
+	for _, m := range DefaultMatchers {
+		known[m.ServiceType] = true
+	}
+	for _, m := range TechMatchers {
+		known[m.ServiceType] = true
+	}
+	for _, t := range commandServiceTypes {
+		known[t] = true
+	}
+	return sortedKeys(known)
 }
 
 // commandWrappers are leading words that don't reveal the technology; the
@@ -552,6 +584,47 @@ func dockerfileBaseImages(path string) []string {
 		}
 	}
 	return images
+}
+
+// dockerfileFinalImage returns the base image of the last FROM instruction
+// in the Dockerfile at path, following stage references (`FROM base AS final`
+// resolves to the image `base` was built from). Returns "" if path is empty,
+// unreadable or has no FROM.
+func dockerfileFinalImage(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	stageImages := map[string]string{}
+	final := ""
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		parts := strings.Fields(scanner.Text())
+		if len(parts) < 2 || !strings.EqualFold(parts[0], "FROM") {
+			continue
+		}
+		args := parts[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			continue
+		}
+		image := args[0]
+		if resolved, ok := stageImages[strings.ToLower(image)]; ok {
+			image = resolved
+		}
+		if len(args) >= 3 && strings.EqualFold(args[1], "AS") {
+			stageImages[strings.ToLower(args[2])] = image
+		}
+		final = image
+	}
+	return final
 }
 
 // extractEnvMap converts the environment field to a map.

@@ -13,14 +13,16 @@ env_file: .env
 
 # Services detected from docker-compose, each with a type.
 # The type determines how mf interacts with the service:
-#   App types (python, nodejs, ruby, java, go) → mf shell (default service)
+#   App types (python, nodejs, ruby, java, dotnet, go) → mf shell (default service)
 #   DB types (postgres, mysql, mongo)          → mf psql
 #   redis                                      → mf redis-cli
 #   celery_worker, celery_beat                 → mf celery start/stop/restart/logs
 #   flower                                     → mf flower logs
-#   nodejs, java                               → mf run <service> <task>
+#   nodejs, java, dotnet                       → mf run <service> <task>
 #     nodejs: package.json scripts, package_manager: npm | yarn | pnpm
 #     java:   Maven phases/goals,   package_manager: mvn | ./mvnw
+#     dotnet: dotnet CLI commands,  package_manager: dotnet
+# An unknown type (e.g. a typo) is reported as a warning on every command.
 # If mf init can't decide a service's type (conflicting signals), it leaves
 # type empty and warns — set it manually.
 services:
@@ -46,6 +48,10 @@ services:
     type: java
     path: ./billing
     package_manager: ./mvnw   # ./mvnw when the Maven wrapper exists, otherwise mvn
+  - name: bridge
+    type: dotnet
+    path: ./bridge
+    package_manager: dotnet
 
 # Local DNS + HTTPS (macOS only). Reach services by name, e.g. https://web.my-project.mf
 # One-time machine setup: `sudo mf dns install` and `sudo mf proxy install`.

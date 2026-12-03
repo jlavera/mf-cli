@@ -27,6 +27,8 @@ func TestInitFixtures(t *testing.T) {
 		"full-stack",
 		"monorepo",
 		"java-maven-project",
+		"dotnet-project",
+		"dotnet-sdk-image",
 		"ambiguous-project",
 	}
 

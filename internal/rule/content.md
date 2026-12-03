@@ -37,8 +37,9 @@ enabled and merged with the flag.
 - `mf shell [service]` — open a shell in a container (defaults to the main app service).
 - `mf psql [service]` — database shell (postgres/mysql/mongo).
 - `mf redis-cli [service]` — Redis client.
-- `mf run <service> <script>` — run a `package.json` script for a service with `path:` set
-  (e.g. `mf run api test`, `mf run frontend lint`).
+- `mf run <service> <task>` — run a `package.json` script (nodejs), Maven phase/goal (java) or
+  `dotnet` command (dotnet) in the service's container (e.g. `mf run api test`,
+  `mf run frontend lint`, `mf run bridge format --verify-no-changes`).
 
 ## Code quality
 

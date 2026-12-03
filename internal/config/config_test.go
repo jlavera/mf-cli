@@ -277,3 +277,45 @@ services:
 		t.Errorf("TaskProjects: got %v, want [frontend api billing]", names)
 	}
 }
+
+func TestDotnetDefaultsAndTaskProjects(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mf.yaml")
+	content := `project: test
+services:
+  - name: db
+    type: postgres
+  - name: api
+    type: dotnet
+    path: ./api
+  - name: worker
+    type: java
+    path: ./worker
+`
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if got := cfg.FindService("api").PackageManager; got != "dotnet" {
+		t.Errorf("api: expected default package_manager 'dotnet', got %q", got)
+	}
+	if !IsTaskType("dotnet") {
+		t.Error("expected dotnet to be a task type")
+	}
+	if got := cfg.Backend(); got != "api" {
+		t.Errorf("Backend: got %q, want api", got)
+	}
+
+	var names []string
+	for _, p := range cfg.TaskProjects() {
+		names = append(names, p.Name)
+	}
+	if strings.Join(names, ",") != "api,worker" {
+		t.Errorf("TaskProjects: got %v, want [api worker]", names)
+	}
+}

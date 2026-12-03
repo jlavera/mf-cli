@@ -74,8 +74,26 @@ func loadConfig() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+	warnUnknownTypes(cfg)
 	mergeProfileFlags()
 	comp = compose.New(cfg)
+}
+
+// warnUnknownTypes prints a warning to stderr for every service whose type
+// mf doesn't know (usually a typo). The command still runs. An empty type is
+// not reported: it is normal for services mf can't classify.
+func warnUnknownTypes(c *config.Config) {
+	known := compose.KnownServiceTypes()
+	isKnown := make(map[string]bool, len(known))
+	for _, t := range known {
+		isKnown[t] = true
+	}
+	for _, s := range c.Services {
+		if s.Type != "" && !isKnown[s.Type] {
+			fmt.Fprintf(os.Stderr, "Warning: service %q has unknown type %q in %s (known types: %s)\n",
+				s.Name, s.Type, cfgFile, strings.Join(known, ", "))
+		}
+	}
 }
 
 // mergeProfileFlags appends the comma-separated --profile values from the CLI

@@ -255,6 +255,34 @@ func TestCompletionFixtures(t *testing.T) {
 			},
 		},
 		{
+			fixture: "dotnet-project",
+			checks: []completionCheck{
+				{
+					desc:    "run lists dotnet projects",
+					args:    []string{"run", ""},
+					include: []string{"api"},
+					exclude: []string{"db"},
+				},
+				{
+					desc:    "run api lists dotnet commands and local tools",
+					args:    []string{"run", "api", ""},
+					include: []string{"build", "test", "restore", "publish", "format", "watch", "ef"},
+					exclude: []string{"install", "spring-boot:run"},
+				},
+				{
+					desc:    "run api filters by prefix",
+					args:    []string{"run", "api", "re"},
+					include: []string{"restore"},
+					exclude: []string{"build", "ef"},
+				},
+				{
+					desc:    "run api does not chain commands",
+					args:    []string{"run", "api", "build", ""},
+					exclude: []string{"test", "restore"},
+				},
+			},
+		},
+		{
 			fixture: "ambiguous-project",
 			checks: []completionCheck{
 				{

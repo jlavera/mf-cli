@@ -41,7 +41,7 @@ mf init
 mf up                  # start all services
 mf logs                # follow logs
 mf shell               # shell into backend container
-mf run frontend test   # run a service's package.json script (or Maven goal for java)
+mf run frontend test   # run a service's package.json script (Maven goal for java, dotnet command for .NET)
 mf down                # stop everything
 ```
 
@@ -116,11 +116,12 @@ profiles:
 mf celery start|stop|restart|logs    # manage Celery workers
 mf flower logs                       # follow Flower logs
 
-mf run <service> <task> [args...]    # nodejs: package.json script; java: Maven phase/goal
+mf run <service> <task> [args...]    # nodejs: package.json script; java: Maven phase/goal; dotnet: dotnet command
 mf run frontend dev                  # npm run dev in the frontend container
 mf run api test                      # npm run test in the api container
 mf run backend spring-boot:run       # mvn (or ./mvnw) spring-boot:run in the backend container
 mf run backend clean install -DskipTests
+mf run bridge format --verify-no-changes  # dotnet format --verify-no-changes in the bridge container
 
 mf e2e install                       # install deps + browsers
 mf e2e run [-f file] [--project name]  # run tests

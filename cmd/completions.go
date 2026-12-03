@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jlavera/mf-cli/internal/compose"
+	"github.com/jlavera/mf-cli/internal/dotnet"
 	"github.com/jlavera/mf-cli/internal/maven"
 	"github.com/jlavera/mf-cli/internal/nodejs"
 	"github.com/spf13/cobra"
@@ -83,9 +84,10 @@ func completeE2EProjects(cmd *cobra.Command, args []string, toComplete string) (
 }
 
 // completeRunArgs handles completion for `mf run`:
-// - position 0: nodejs and java service names
-// - position 1: package.json scripts + "install" (nodejs), or Maven phases
-//   and known plugin goals from pom.xml (java)
+// - position 0: nodejs, java and dotnet service names
+// - position 1: package.json scripts + "install" (nodejs), Maven phases
+//   and known plugin goals from pom.xml (java), or dotnet CLI commands and
+//   local tools (dotnet)
 // - position 2+: remaining Maven tasks (java only, since goals can be chained)
 func completeRunArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if cfg == nil {
@@ -110,7 +112,11 @@ func completeRunArgs(cmd *cobra.Command, args []string, toComplete string) ([]st
 	switch {
 	case svc.Type == "java":
 		tasks = mavenTasks(svc.Path)
-	case len(args) == 1:
+	case len(args) > 1:
+		// nodejs scripts and dotnet commands can't be chained.
+	case svc.Type == "dotnet":
+		tasks = dotnetTasks(svc.Path)
+	default:
 		tasks = append([]string{"install"}, nodeScripts(svc.Path)...)
 	}
 
@@ -158,6 +164,19 @@ func mavenTasks(path string) []string {
 		}
 	}
 	return maven.LifecyclePhases
+}
+
+// dotnetTasks returns the dotnet CLI commands and local tools for a project
+// path, falling back to the built-in commands when the tool manifest can't be read.
+func dotnetTasks(path string) []string {
+	if path != "" {
+		if dir, err := resolveProjectDir(path); err == nil {
+			if tasks, err := dotnet.ReadTasks(dir); err == nil {
+				return tasks
+			}
+		}
+	}
+	return dotnet.Commands
 }
 
 

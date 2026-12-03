@@ -1,0 +1,7 @@
+project: testproject
+compose_file: docker-compose.yml
+services:
+  - name: bridge
+    type: dotnet
+    path: ./bridge
+    package_manager: dotnet

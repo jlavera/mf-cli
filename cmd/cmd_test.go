@@ -789,6 +789,9 @@ services:
   - name: billing
     type: java
     path: ./billing
+  - name: bridge
+    type: dotnet
+    path: ./bridge
 `), 0644)
 
 	tests := []struct {
@@ -802,6 +805,9 @@ services:
 		{[]string{"run", "api", "spring-boot:run"}, "exec api ./mvnw spring-boot:run"},
 		{[]string{"run", "api", "clean", "install", "-DskipTests"}, "exec api ./mvnw clean install -DskipTests"},
 		{[]string{"run", "billing", "install"}, "exec billing mvn install"},
+		{[]string{"run", "bridge", "build", "Bridge.slnx"}, "exec bridge dotnet build Bridge.slnx"},
+		{[]string{"run", "bridge", "format", "--verify-no-changes"}, "exec bridge dotnet format --verify-no-changes"},
+		{[]string{"run", "bridge", "ef", "database", "update"}, "exec bridge dotnet ef database update"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
@@ -821,5 +827,101 @@ services:
 	_, stderr, err := runMF(dir, "run", "web", "dev")
 	if err == nil || !strings.Contains(stderr, "no runnable type") {
 		t.Errorf("expected 'no runnable type' error for python service, got err=%v stderr=%s", err, stderr)
+	}
+}
+
+func TestInitDotnetRuntimeOnlyWarning(t *testing.T) {
+	dir := setupFixtureDir(t, "dotnet-project", "testproject")
+	stdout, stderr, err := runMF(dir, "init", "--force")
+	if err != nil {
+		t.Fatalf("mf init failed: %v\nstderr: %s", err, stderr)
+	}
+	for _, want := range []string{
+		"without the .NET SDK",
+		"api (mcr.microsoft.com/dotnet/aspnet:8.0)",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("init output missing %q\nstdout:\n%s", want, stdout)
+		}
+	}
+
+	// A service running on the SDK image gets no warning.
+	dir = setupFixtureDir(t, "dotnet-sdk-image", "testproject")
+	stdout, stderr, err = runMF(dir, "init", "--force")
+	if err != nil {
+		t.Fatalf("mf init failed: %v\nstderr: %s", err, stderr)
+	}
+	if strings.Contains(stdout, "without the .NET SDK") {
+		t.Errorf("unexpected runtime-only warning for an SDK image:\n%s", stdout)
+	}
+}
+
+func TestDotnetCompletionFallback(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "mf.yaml"), []byte(`project: test
+compose_file: docker-compose.yml
+services:
+  - name: api
+    type: dotnet
+`), 0644)
+
+	stdout, _, err := runMF(dir, "__complete", "run", "api", "")
+	if err != nil {
+		t.Fatalf("completion failed: %v", err)
+	}
+	for _, s := range []string{"build", "test", "restore", "publish", "format"} {
+		if !strings.Contains(stdout, s) {
+			t.Errorf("expected dotnet command %q without a project path, got:\n%s", s, stdout)
+		}
+	}
+}
+
+// TestUnknownTypeWarning checks that a service type mf doesn't know is
+// reported on stderr without stopping the command.
+func TestUnknownTypeWarning(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	os.MkdirAll(binDir, 0755)
+	os.WriteFile(filepath.Join(binDir, "docker-compose"), []byte("#!/bin/sh\necho \"$@\"\n"), 0755)
+	os.WriteFile(filepath.Join(dir, "mf.yaml"), []byte(`project: test
+compose_file: docker-compose.yml
+services:
+  - name: api
+    type: dotnte
+  - name: frontend
+    type: nodejs
+    path: ./frontend
+  - name: sidecar
+    type: ""
+`), 0644)
+
+	run := func(args ...string) (string, string, error) {
+		cmd := exec.Command(binaryPath, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		return stdout.String(), stderr.String(), err
+	}
+
+	stdout, stderr, err := run("run", "frontend", "dev")
+	if err != nil {
+		t.Fatalf("mf run failed: %v\nstderr: %s", err, stderr)
+	}
+	if !strings.Contains(stdout, "exec frontend npm run dev") {
+		t.Errorf("command did not run, stdout: %s", stdout)
+	}
+	if !strings.Contains(stderr, `service "api" has unknown type "dotnte"`) {
+		t.Errorf("expected unknown-type warning, stderr:\n%s", stderr)
+	}
+	if strings.Count(stderr, "Warning: service") != 1 {
+		t.Errorf("expected exactly one warning (empty and known types are not reported), stderr:\n%s", stderr)
+	}
+
+	_, stderr, _ = run("__complete", "run", "")
+	if strings.Contains(stderr, "unknown type") {
+		t.Errorf("completion should not print warnings, stderr:\n%s", stderr)
 	}
 }

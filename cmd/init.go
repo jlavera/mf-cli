@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/jlavera/mf-cli/internal/compose"
 	"github.com/jlavera/mf-cli/internal/config"
+	"github.com/jlavera/mf-cli/internal/dotnet"
 	"github.com/jlavera/mf-cli/internal/maven"
 	"github.com/jlavera/mf-cli/internal/nodejs"
 	"github.com/mattn/go-isatty"
@@ -156,9 +157,13 @@ func buildConfig(projectName, composeFileName string, detected []DetectedService
 }
 
 // projectManifestTypes returns the sorted service types whose project
-// manifest exists in dir (package.json → nodejs, pom.xml → java).
+// manifest exists in dir (*.csproj/*.sln → dotnet, pom.xml → java,
+// package.json → nodejs).
 func projectManifestTypes(dir string) []string {
 	var types []string
+	if dotnet.HasProject(dir) {
+		types = append(types, "dotnet")
+	}
 	if maven.HasPomXML(dir) {
 		types = append(types, "java")
 	}
@@ -180,15 +185,18 @@ func hasManifestFor(serviceType, dir string) bool {
 
 // detectPackageManager returns the package manager / build tool for a project dir.
 func detectPackageManager(serviceType, dir string) string {
-	if serviceType == "java" {
+	switch serviceType {
+	case "java":
 		return maven.DetectBuildTool(dir)
+	case "dotnet":
+		return dotnet.DetectBuildTool(dir)
 	}
 	return nodejs.DetectPackageManager(dir)
 }
 
 // detectProjectPaths scans the filesystem for local project and e2e directories.
-// For each nodejs/java service, it tries to locate its manifest (package.json /
-// pom.xml) in common locations (./<name>, ./apps/<name>, ./packages/<name>)
+// For each nodejs/java/dotnet service, it tries to locate its manifest
+// (package.json / pom.xml / *.csproj, *.sln) in common locations (./<name>, ./apps/<name>, ./packages/<name>)
 // and fills in path/package_manager. Also scans well-known top-level
 // directories for additional projects not yet in the service list.
 //
@@ -196,7 +204,7 @@ func detectPackageManager(serviceType, dir string) string {
 // not be determined; those are never assigned a type here, and new ambiguous
 // directories are added to it.
 func detectProjectPaths(cwd string, cfg *config.Config, ambiguous map[string][]string) {
-	// First pass: for each existing nodejs/java service, find its manifest
+	// First pass: for each existing task-type service, find its manifest
 	for i := range cfg.Services {
 		svc := &cfg.Services[i]
 		if !config.IsTaskType(svc.Type) {
@@ -571,6 +579,29 @@ func printSummary(composePath string, detected []DetectedService, ambiguous map[
 		}
 		fmt.Printf("   Set \"type:\" manually for them in %s.\n", outputPath)
 	}
+
+	printRuntimeOnlyWarning(detected)
+}
+
+// printRuntimeOnlyWarning warns about dotnet services whose container runs a
+// runtime-only image (aspnet/runtime), where `mf run` can't use the dotnet CLI.
+func printRuntimeOnlyWarning(detected []DetectedService) {
+	var lines []string
+	for _, ds := range detected {
+		if ds.ServiceType == "dotnet" && dotnet.IsRuntimeOnlyImage(ds.FinalImage) {
+			lines = append(lines, fmt.Sprintf("  %s (%s)", ds.Name, ds.FinalImage))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	sort.Strings(lines)
+	fmt.Println("\n⚠️  These .NET services run on an image without the .NET SDK:")
+	for _, l := range lines {
+		fmt.Println(l)
+	}
+	fmt.Println("   mf run executes dotnet inside the container, so tasks like build and test will fail there.")
+	fmt.Println("   For local development, run them on an SDK image (mcr.microsoft.com/dotnet/sdk).")
 }
 
 // DetectedService is re-exported for use in this package.

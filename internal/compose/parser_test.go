@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -274,6 +275,8 @@ func TestDetectTechFromDockerfile(t *testing.T) {
 		{"multistage node+python", "FROM node:20 AS assets\nFROM python:3.12\n", []string{"nodejs", "python"}},
 		{"golang", "FROM golang:1.22\nWORKDIR /app\n", []string{"go"}},
 		{"ruby", "FROM ruby:3.3\nWORKDIR /app\n", []string{"ruby"}},
+		{"multistage dotnet sdk+aspnet", "FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nRUN dotnet publish\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n", []string{"dotnet"}},
+		{"multistage node+dotnet", "FROM node:20 AS spa\nFROM mcr.microsoft.com/dotnet/aspnet:8.0\n", []string{"dotnet", "nodejs"}},
 		{"unknown", "FROM alpine:3.19\nRUN apk add curl\n", nil},
 		{"empty", "", nil},
 		{"comments only", "# just a comment\n", nil},
@@ -305,6 +308,9 @@ func TestDetectTechFromCommandAndImage(t *testing.T) {
 		{"./mvnw spring-boot:run", "", []string{"java"}},
 		{"java -jar app.jar", "", []string{"java"}},
 		{"bundle exec rails s", "", []string{"ruby"}},
+		{"dotnet watch run --project src/Api", "", []string{"dotnet"}},
+		{"", "mcr.microsoft.com/dotnet/sdk:9.0", []string{"dotnet"}},
+		{"", "mcr.microsoft.com/dotnet/aspnet:8.0-alpine", []string{"dotnet"}},
 		{"NODE_ENV=dev node server.js", "", []string{"nodejs"}},
 		{"", "node:20-alpine", []string{"nodejs"}},
 		{"", "eclipse-temurin:21", []string{"java"}},
@@ -332,6 +338,10 @@ func TestDetectTechFromManifests(t *testing.T) {
 		{"pom.xml", []string{"pom.xml"}, []string{"java"}},
 		{"package.json", []string{"package.json"}, []string{"nodejs"}},
 		{"both", []string{"pom.xml", "package.json"}, []string{"java", "nodejs"}},
+		{"csproj", []string{"Api.csproj"}, []string{"dotnet"}},
+		{"fsproj", []string{"Worker.fsproj"}, []string{"dotnet"}},
+		{"slnx", []string{"Bridge.slnx"}, []string{"dotnet"}},
+		{"global.json", []string{"global.json"}, []string{"dotnet"}},
 		{"none", nil, nil},
 	}
 
@@ -379,6 +389,85 @@ func TestClassifyServicesJavaBuild(t *testing.T) {
 	ds := ClassifyServices(cf, dir)[0]
 	if ds.ServiceType != "java" || ds.Candidates != nil {
 		t.Errorf("expected java with no candidates, got %q %v", ds.ServiceType, ds.Candidates)
+	}
+}
+
+func TestClassifyServicesDotnetFinalImage(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src", "Api"), 0755)
+	os.WriteFile(filepath.Join(dir, "Bridge.sln"), []byte(""), 0644)
+	// Visual Studio template: the final stage refers back to the aspnet "base" stage.
+	os.WriteFile(filepath.Join(dir, "src", "Api", "Dockerfile"), []byte(
+		"FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base\nWORKDIR /app\n"+
+			"FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build\nRUN dotnet build\n"+
+			"FROM build AS publish\nRUN dotnet publish\n"+
+			"FROM base AS final\nCOPY --from=publish /app/publish .\n"), 0644)
+
+	cf := &ComposeFile{Services: map[string]ComposeService{
+		"api":  {Build: map[string]interface{}{"context": ".", "dockerfile": "src/Api/Dockerfile"}},
+		"tool": {Image: "mcr.microsoft.com/dotnet/sdk:9.0"},
+	}}
+	got := map[string]DetectedService{}
+	for _, ds := range ClassifyServices(cf, dir) {
+		got[ds.Name] = ds
+	}
+	if got["api"].ServiceType != "dotnet" || got["api"].FinalImage != "mcr.microsoft.com/dotnet/aspnet:8.0" {
+		t.Errorf("api: got type %q final image %q", got["api"].ServiceType, got["api"].FinalImage)
+	}
+	if got["tool"].ServiceType != "dotnet" || got["tool"].FinalImage != "mcr.microsoft.com/dotnet/sdk:9.0" {
+		t.Errorf("tool: got type %q final image %q", got["tool"].ServiceType, got["tool"].FinalImage)
+	}
+}
+
+func TestDockerfileFinalImage(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"single stage", "FROM python:3.12\n", "python:3.12"},
+		{"last stage wins", "FROM node:20 AS build\nFROM nginx:alpine\n", "nginx:alpine"},
+		{"stage reference resolved", "FROM alpine:3 AS base\nFROM golang:1.22 AS build\nFROM base AS final\n", "alpine:3"},
+		{"chained references", "FROM alpine:3 AS a\nFROM a AS b\nFROM b\n", "alpine:3"},
+		{"platform flag", "FROM --platform=linux/amd64 node:20\n", "node:20"},
+		{"no FROM", "# nothing\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "Dockerfile")
+			os.WriteFile(path, []byte(tt.content), 0644)
+			if got := dockerfileFinalImage(path); got != tt.want {
+				t.Errorf("dockerfileFinalImage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := dockerfileFinalImage(""); got != "" {
+		t.Errorf("empty path: got %q", got)
+	}
+}
+
+func TestKnownServiceTypes(t *testing.T) {
+	known := map[string]bool{}
+	for _, k := range KnownServiceTypes() {
+		known[k] = true
+	}
+	for _, m := range DefaultMatchers {
+		if !known[m.ServiceType] {
+			t.Errorf("missing DefaultMatchers type %q", m.ServiceType)
+		}
+	}
+	for _, m := range TechMatchers {
+		if !known[m.ServiceType] {
+			t.Errorf("missing TechMatchers type %q", m.ServiceType)
+		}
+	}
+	for _, typ := range []string{"celery_worker", "celery_beat", "flower", "dotnet"} {
+		if !known[typ] {
+			t.Errorf("missing type %q", typ)
+		}
+	}
+	if !sort.StringsAreSorted(KnownServiceTypes()) {
+		t.Error("KnownServiceTypes() is not sorted")
 	}
 }
 

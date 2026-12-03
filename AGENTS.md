@@ -38,6 +38,7 @@ go test -v ./internal/config/
 - `internal/runner/` — generic shell command runner
 - `internal/nodejs/` — package.json script reading + package manager detection
 - `internal/maven/` — pom.xml task discovery (lifecycle phases + `PluginGoals` registry) + `mvnw` detection
+- `internal/dotnet/` — .NET project detection (`*.csproj`, `*.sln`, …), dotnet CLI tasks + local tools from `.config/dotnet-tools.json`, runtime-only image check
 
 ## Key Files
 
@@ -62,4 +63,4 @@ Add entries to `DefaultMatchers` in `internal/compose/parser.go`. Each matcher h
 
 ## Adding New App Technologies
 
-Add entries to `TechMatchers` in `internal/compose/parser.go` (`Executables`, `ImageKeywords`, `Manifests`). All matchers run against every signal; a type is assigned only when exactly one technology matches, otherwise the service is reported as ambiguous and the user sets `type` manually. Runnable tasks for `mf run` are wired per type in `cmd/run.go` and `cmd/completions.go`.
+Add entries to `TechMatchers` in `internal/compose/parser.go` (`Executables`, `ImageKeywords`, `Manifests` — file names or glob patterns like `*.csproj`). All matchers run against every signal; a type is assigned only when exactly one technology matches, otherwise the service is reported as ambiguous and the user sets `type` manually. Runnable tasks for `mf run` are wired per type in `cmd/run.go` and `cmd/completions.go`. Types from `DefaultMatchers` and `TechMatchers` are known automatically (`compose.KnownServiceTypes`); any other type in mf.yaml triggers an "unknown type" warning.
