@@ -81,6 +81,9 @@ func TestInitHelp(t *testing.T) {
 	if !strings.Contains(stdout, "--force") {
 		t.Error("init help missing --force flag")
 	}
+	if !strings.Contains(stdout, "--completions") {
+		t.Error("init help missing --completions flag")
+	}
 	if !strings.Contains(stdout, "docker-compose") {
 		t.Error("init help missing docker-compose description")
 	}
@@ -236,6 +239,79 @@ func TestInitForceOverwrite(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "Generated mf.yaml") {
 		t.Error("force overwrite didn't generate config")
+	}
+}
+
+// runMFWithHome runs mf in dir with HOME pointed at home and SHELL set to shell,
+// so completion installs land in a temp dir instead of the real home.
+func runMFWithHome(dir, home, shell string, args ...string) (string, string, error) {
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+home, "SHELL="+shell)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
+}
+
+func writeMinimalCompose(t *testing.T, dir string) {
+	t.Helper()
+	content := "services:\n  web:\n    build: .\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without a TTY and without --completions, init must not write anything outside
+// the project; it only prints how to enable completions.
+func TestInitSkipsCompletionsByDefault(t *testing.T) {
+	for _, shell := range []string{"bash", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			dir, home := t.TempDir(), t.TempDir()
+			writeMinimalCompose(t, dir)
+
+			stdout, stderr, err := runMFWithHome(dir, home, "/bin/"+shell, "init", "--force")
+			if err != nil {
+				t.Fatalf("mf init failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+			}
+			entries, _ := os.ReadDir(home)
+			if len(entries) != 0 {
+				t.Errorf("init wrote into HOME without opt-in: %v", entries)
+			}
+			if !strings.Contains(stdout, "mf completion "+shell+" --help") {
+				t.Errorf("expected completion hint, got:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func TestInitCompletionsFlagInstalls(t *testing.T) {
+	cases := map[string]string{
+		"bash": filepath.Join(".bash_completion.d", "mf"),
+		"fish": filepath.Join(".config", "fish", "completions", "mf.fish"),
+	}
+	for shell, rel := range cases {
+		t.Run(shell, func(t *testing.T) {
+			dir, home := t.TempDir(), t.TempDir()
+			writeMinimalCompose(t, dir)
+
+			stdout, stderr, err := runMFWithHome(dir, home, "/bin/"+shell, "init", "--force", "--completions")
+			if err != nil {
+				t.Fatalf("mf init --completions failed: %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
+			}
+			dest := filepath.Join(home, rel)
+			data, err := os.ReadFile(dest)
+			if err != nil {
+				t.Fatalf("expected completions at %s: %v\nstdout: %s", dest, err, stdout)
+			}
+			if !strings.Contains(string(data), "mf") || len(data) == 0 {
+				t.Errorf("completion file at %s looks empty", dest)
+			}
+			if !strings.Contains(stdout, "Installed "+shell+" completions") {
+				t.Errorf("expected install message, got:\n%s", stdout)
+			}
+		})
 	}
 }
 

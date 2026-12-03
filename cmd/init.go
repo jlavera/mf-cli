@@ -34,12 +34,15 @@ var (
 	initFile    string
 	initEnvFile string
 	initForce   bool
+
+	initCompletions bool
 )
 
 func init() {
 	initCmd.Flags().StringVarP(&initFile, "file", "f", "", "path to docker-compose file")
 	initCmd.Flags().StringVarP(&initEnvFile, "env-file", "e", ".env", "path to env file passed to docker-compose --env-file")
 	initCmd.Flags().BoolVar(&initForce, "force", false, "overwrite existing mf.yaml without prompting")
+	initCmd.Flags().BoolVar(&initCompletions, "completions", false, "install shell completions for $SHELL without prompting")
 	initCmd.RegisterFlagCompletionFunc("file", completeComposeFiles)
 	initCmd.GroupID = "general"
 	rootCmd.AddCommand(initCmd)
@@ -103,8 +106,8 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// 10. Print summary
 	printSummary(composePath, detected, ambiguous, outputPath)
 
-	// 11. Install shell completions
-	setupCompletions()
+	// 11. Offer to install shell completions (opt-in: prompt or --completions)
+	setupCompletions(initCompletions)
 
 	return nil
 }
@@ -298,30 +301,76 @@ func hasCypressConfig(dir string) bool {
 	return false
 }
 
-// setupCompletions detects the current shell and installs mf completions.
-func setupCompletions() {
+// setupCompletions installs mf completions for the current shell. Writing outside
+// the project is opt-in: with install=false it asks first in an interactive
+// terminal, and otherwise only prints how to enable completions manually.
+func setupCompletions(install bool) {
 	shell := filepath.Base(os.Getenv("SHELL"))
+	hint := fmt.Sprintf("\n💡 To enable tab completions, run: mf completion %s --help\n", shell)
 
-	switch shell {
-	case "zsh":
-		installZshCompletions()
-	case "bash":
-		installBashCompletions()
-	case "fish":
-		installFishCompletions()
-	default:
-		fmt.Printf("\n💡 To enable tab completions, run: mf completion %s --help\n", shell)
-	}
-}
-
-func installZshCompletions() {
 	home, err := os.UserHomeDir()
 	if err != nil {
+		fmt.Print(hint)
+		return
+	}
+	dest, ok := completionDest(shell, home)
+	if !ok {
+		fmt.Print(hint)
 		return
 	}
 
-	// Prefer Homebrew's site-functions dir — already in fpath, no .zshrc changes needed.
-	dest, noRcNeeded := zshCompletionDest(home)
+	if !install {
+		if !isInteractive() {
+			fmt.Print(hint)
+			return
+		}
+		err := huh.NewConfirm().
+			Title(fmt.Sprintf("Install %s tab completions?", shell)).
+			Description("Writes " + dest).
+			Affirmative("Yes").
+			Negative("No").
+			Value(&install).
+			Run()
+		if err != nil || !install {
+			fmt.Print(hint)
+			return
+		}
+	}
+
+	switch shell {
+	case "zsh":
+		installZshCompletions(home, dest)
+	case "bash":
+		installBashCompletions(home, dest)
+	case "fish":
+		installFishCompletions(dest)
+	}
+}
+
+// completionDest returns where completions for shell are installed, or false
+// if the shell is not supported.
+func completionDest(shell, home string) (string, bool) {
+	switch shell {
+	case "zsh":
+		dest, _ := zshCompletionDest(home)
+		return dest, true
+	case "bash":
+		return filepath.Join(home, ".bash_completion.d", "mf"), true
+	case "fish":
+		return filepath.Join(home, ".config", "fish", "completions", "mf.fish"), true
+	}
+	return "", false
+}
+
+// isInteractive reports whether stdin is a terminal. Prompts are skipped otherwise
+// (tests, CI, piped input): huh/bubbletea would fall back to /dev/tty and hang.
+func isInteractive() bool {
+	return isatty.IsTerminal(os.Stdin.Fd()) || isatty.IsCygwinTerminal(os.Stdin.Fd())
+}
+
+func installZshCompletions(home, dest string) {
+	// dest prefers Homebrew's site-functions dir — already in fpath, no .zshrc changes needed.
+	_, noRcNeeded := zshCompletionDest(home)
 
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		fmt.Printf("\n⚠️  Could not create completions dir: %v\n", err)
@@ -371,19 +420,13 @@ func zshCompletionDest(home string) (string, bool) {
 	return filepath.Join(home, ".zsh", "completions", "_mf"), false
 }
 
-func installBashCompletions() {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-
-	compDir := filepath.Join(home, ".bash_completion.d")
+func installBashCompletions(home, dest string) {
+	compDir := filepath.Dir(dest)
 	if err := os.MkdirAll(compDir, 0755); err != nil {
 		fmt.Printf("\n⚠️  Could not create %s: %v\n", compDir, err)
 		return
 	}
 
-	dest := filepath.Join(compDir, "mf")
 	var buf bytes.Buffer
 	// V2 is required for tasks containing ':' (spring-boot:run, test:watch);
 	// the legacy V1 script mis-completes them.
@@ -408,19 +451,13 @@ func installBashCompletions() {
 	}
 }
 
-func installFishCompletions() {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-
-	compDir := filepath.Join(home, ".config", "fish", "completions")
+func installFishCompletions(dest string) {
+	compDir := filepath.Dir(dest)
 	if err := os.MkdirAll(compDir, 0755); err != nil {
 		fmt.Printf("\n⚠️  Could not create %s: %v\n", compDir, err)
 		return
 	}
 
-	dest := filepath.Join(compDir, "mf.fish")
 	var buf bytes.Buffer
 	if err := rootCmd.GenFishCompletion(&buf, true); err != nil {
 		return
@@ -435,10 +472,9 @@ func installFishCompletions() {
 }
 
 // promptDNS asks the user whether to enable local DNS and, if so, which TLD and address to use.
-// Skipped entirely in non-interactive contexts (tests, CI, piped input): huh/bubbletea would
-// otherwise fall back to /dev/tty and hang waiting for input that never comes.
+// Skipped entirely in non-interactive contexts (see isInteractive).
 func promptDNS(cfg *config.Config) {
-	if !isatty.IsTerminal(os.Stdin.Fd()) && !isatty.IsCygwinTerminal(os.Stdin.Fd()) {
+	if !isInteractive() {
 		return
 	}
 

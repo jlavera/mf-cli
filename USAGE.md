@@ -50,7 +50,12 @@ mf init --env-file .env.dev
 
 # Overwrite existing mf.yaml without prompting
 mf init --force
+
+# Install shell completions for $SHELL without prompting (e.g. in scripts)
+mf init --completions
 ```
+
+At the end of `mf init`, an interactive terminal asks whether to install tab completions for your shell and shows the destination (zsh: Homebrew's `site-functions/_mf` if present, else `~/.zsh/completions/_mf`; bash: `~/.bash_completion.d/mf`; fish: `~/.config/fish/completions/mf.fish`). Answering no, or running without a terminal, writes nothing outside the project — it just prints the `mf completion <shell> --help` hint. See [Shell Completions](#shell-completions) to set them up manually.
 
 ### 3. Review and tweak `mf.yaml`
 
@@ -478,7 +483,7 @@ available (e.g. over SSH), `mf rule --copy` falls back to printing so you can co
 
 ## Shell Completions
 
-Enable tab completion for your shell:
+`mf init` can install these for you (it asks first, or use `mf init --completions`). To set them up manually:
 
 ```bash
 # Bash

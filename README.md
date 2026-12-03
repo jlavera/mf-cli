@@ -37,7 +37,7 @@ mise install && make install
 # In your project directory (where docker-compose.yml lives)
 mf init
 
-# This scans your compose file, generates mf.yaml, and installs shell completions
+# This scans your compose file and generates mf.yaml (and offers to install shell completions)
 mf up                  # start all services
 mf logs                # follow logs
 mf shell               # shell into backend container
@@ -47,7 +47,7 @@ mf down                # stop everything
 
 ## `mf init`
 
-Scans your docker-compose file and auto-generates `mf.yaml`. Also installs shell completions automatically.
+Scans your docker-compose file and auto-generates `mf.yaml`. In an interactive terminal it then asks whether to install shell completions for your `$SHELL` (showing where the file will be written); pass `--completions` to install them without asking, e.g. from a script. Without a terminal and without the flag, nothing is written outside the project.
 
 Detects:
 
